@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>camtint — webcam colour</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1c1f25; --line: #2b2f38; --ink: #e8eaee;
+    --dim: #9198a5; --accent: #5aa9ff; --warn: #f0a848; --ok: #57c88a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  }
+  header {
+    display: flex; align-items: baseline; gap: 12px; padding: 14px 20px;
+    border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  header .cam { color: var(--dim); font-size: 13px; }
+  .wrap { display: flex; gap: 20px; padding: 20px; align-items: flex-start; flex-wrap: wrap; }
+  .left { flex: 1 1 460px; min-width: 340px; position: sticky; top: 20px; }
+  .right { flex: 1 1 420px; min-width: 320px; }
+
+  .videos { display: flex; gap: 10px; }
+  .vidbox { flex: 1; min-width: 0; }
+  .vidbox h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .8px; color: var(--dim); font-weight: 600; }
+  video, canvas.ref {
+    width: 100%; display: block; background: #000; border-radius: 10px;
+    border: 1px solid var(--line); aspect-ratio: 16/9; object-fit: cover;
+  }
+  .vidwrap { position: relative; }
+  /* Preview only — the camera sends an unmirrored image to every other app. */
+  video.mirror, canvas.ref.mirror { transform: scaleX(-1); }
+  .chk { display: inline-flex; align-items: center; gap: 7px; padding: 7px 11px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    font-size: 13px; cursor: pointer; user-select: none; }
+  .chk:hover { border-color: #3d4351; }
+  .patch {
+    position: absolute; width: 14%; aspect-ratio: 1;
+    transform: translate(-50%,-50%); border: 2px solid rgba(255,255,255,.85);
+    border-radius: 6px; cursor: grab; touch-action: none;
+    box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 0 0 9999px rgba(0,0,0,.18);
+  }
+  .patch:active { cursor: grabbing; }
+  .patch.busy { cursor: default; border-color: var(--accent); }
+  .patch .handle {
+    position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px;
+    background: #fff; border: 1px solid rgba(0,0,0,.5); border-radius: 4px;
+    cursor: nwse-resize; touch-action: none;
+  }
+  .patch .tag {
+    position: absolute; left: 0; top: -20px; font-size: 10px; letter-spacing: .5px;
+    color: rgba(255,255,255,.85); text-shadow: 0 1px 2px rgba(0,0,0,.9);
+    text-transform: uppercase; white-space: nowrap; pointer-events: none;
+  }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button, select {
+    background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 11px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  button:hover:not(:disabled), select:hover { border-color: #3d4351; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .swatchrow { display: flex; align-items: center; gap: 10px; margin-top: 12px;
+    padding: 10px 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 10px; font-size: 12px; color: var(--dim); }
+  .swatch { width: 34px; height: 34px; border-radius: 7px; border: 1px solid var(--line);
+    background: #000; flex: none; }
+  .cast { font-variant-numeric: tabular-nums; }
+
+  .group { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
+  .group h2 { margin: 0 0 10px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .9px; color: var(--dim); font-weight: 600; }
+
+  .ctrl { margin: 12px 0; }
+  .ctrl.gated { opacity: .38; }
+  .ctrl .row { display: flex; align-items: center; gap: 10px; }
+  .ctrl label { flex: 1; font-size: 13px; }
+  .ctrl .val { font-variant-numeric: tabular-nums; color: var(--dim);
+    font-size: 12px; min-width: 52px; text-align: right; }
+  .ctrl .rst { background: none; border: none; color: var(--dim); font-size: 13px;
+    padding: 2px 4px; line-height: 1; cursor: pointer; }
+  .ctrl .rst:hover { color: var(--accent); }
+  input[type=range] { width: 100%; margin: 6px 0 0; accent-color: var(--accent); }
+  .toggle { display: flex; align-items: center; gap: 8px; }
+  input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #status { padding: 0 20px 18px; color: var(--dim); font-size: 12.5px; min-height: 18px; }
+  #status.err { color: var(--warn); }
+  #status.ok { color: var(--ok); }
+  .hint { color: var(--dim); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>camtint</h1>
+  <span class="cam" id="camname">connecting…</span>
+</header>
+
+<div class="wrap">
+  <div class="left">
+    <div class="videos">
+      <div class="vidbox">
+        <h3>Live</h3>
+        <div class="vidwrap">
+          <video id="vid" autoplay playsinline muted></video>
+          <div class="patch" id="patch">
+            <span class="tag">sample</span>
+            <div class="handle" id="patchhandle"></div>
+          </div>
+        </div>
+      </div>
+      <div class="vidbox" id="refbox" hidden>
+        <h3>Reference</h3>
+        <canvas class="ref" id="ref"></canvas>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <button id="pin">Pin reference</button>
+      <button id="unpin" hidden>Clear reference</button>
+      <button id="neutralize">Neutralise on white card</button>
+      <button id="resetall">Reset all to default</button>
+      <label class="chk" title="Preview only — other apps still see the normal image">
+        <input type="checkbox" id="mirror" checked> Mirror preview
+      </label>
+    </div>
+
+    <div class="swatchrow">
+      <div class="swatch" id="swatch"></div>
+      <div>
+        <div class="cast" id="rgb">sample patch —</div>
+        <div class="cast" id="castline">colour cast —</div>
+      </div>
+    </div>
+    <div class="hint">
+      Drag the sample square onto something white or neutral-grey — a wall works —
+      and resize it with the corner handle. That is what “neutralise” measures, so
+      park it off your face and you can re-run it whenever the light changes.
+      Its position is remembered.
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="group">
+      <h2>Presets</h2>
+      <div class="presets">
+        <select id="presetsel"><option value="">— select —</option></select>
+        <button id="applyp">Apply</button>
+        <button id="savep">Save current…</button>
+        <button id="delp">Delete</button>
+      </div>
+      <div class="ctrl" style="margin-bottom:0">
+        <div class="row">
+          <label for="autoapply">On reconnect, restore</label>
+          <select id="autoapply">
+            <option value="last">Last used settings</option>
+            <option value="off">Nothing</option>
+          </select>
+        </div>
+      </div>
+      <div class="hint" id="autohint">
+        The camera forgets everything when unplugged. Whatever you pick here is
+        re-applied automatically the moment it comes back.
+      </div>
+    </div>
+    <div id="groups"></div>
+  </div>
+</div>
+
+<div id="status"></div>
+
+<script>
+'use strict';
+
+const GROUPS = [
+  ['color', 'Colour'],
+  ['image', 'Image'],
+  ['exposure', 'Exposure'],
+  ['lens', 'Lens'],
+];
+
+/* An auto control gates the manual controls listed under it: when auto is on,
+   the camera ignores writes to those, so we grey them out. */
+const GATES = {
+  white_balance_temperature_auto: { on: 1, gates: ['white_balance_temperature'] },
+  hue_auto: { on: 1, gates: ['hue'] },
+  contrast_auto: { on: 1, gates: ['contrast'] },
+  focus_auto: { on: 1, gates: ['focus_absolute'] },
+  // exposure_auto is a mode bitmap: 1 = manual, anything else = automatic
+  exposure_auto: { manualValue: 1, gates: ['exposure_time_absolute', 'gain'] },
+};
+
+const ENUMS = {
+  power_line_frequency: { 0: 'Off', 1: '50 Hz', 2: '60 Hz' },
+  exposure_auto: { 1: 'Manual', 2: 'Auto', 4: 'Shutter priority', 8: 'Aperture priority' },
+};
+
+let state = null;
+const el = {};
+const byName = new Map();
+
+const $ = (id) => document.getElementById(id);
+function status(msg, cls = '') { $('status').className = cls; $('status').textContent = msg; }
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  } : undefined);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+/* ---- rendering --------------------------------------------------------- */
+
+function render() {
+  byName.clear();
+  state.controls.forEach((c) => byName.set(c.name, c));
+  const host = $('groups');
+  host.innerHTML = '';
+
+  for (const [key, title] of GROUPS) {
+    const items = state.controls.filter((c) => c.group === key);
+    if (!items.length) continue;
+
+    const box = document.createElement('div');
+    box.className = 'group';
+    box.innerHTML = `<h2>${title}</h2>`;
+
+    for (const c of items) box.appendChild(controlNode(c));
+    host.appendChild(box);
+  }
+  applyGating();
+}
+
+function controlNode(c) {
+  const wrap = document.createElement('div');
+  wrap.className = 'ctrl';
+  wrap.dataset.name = c.name;
+
+  if (c.kind === 'bool') {
+    wrap.innerHTML = `
+      <div class="row toggle">
+        <input type="checkbox" id="c_${c.name}" ${c.value ? 'checked' : ''}>
+        <label for="c_${c.name}">${c.label}</label>
+      </div>`;
+    wrap.querySelector('input').addEventListener('change', (e) => {
+      push(c.name, e.target.checked ? 1 : 0);
+    });
+    return wrap;
+  }
+
+  if (c.kind === 'enum') {
+    const opts = ENUMS[c.name] || {};
+    // For exposure_auto the camera reports which modes it implements as a bitmap.
+    const mask = c.name === 'exposure_auto' ? c.step : 0;
+    const entries = Object.entries(opts).filter(([v]) => !mask || (mask & Number(v)));
+    wrap.innerHTML = `
+      <div class="row">
+        <label>${c.label}</label>
+        <select id="c_${c.name}">
+          ${entries.map(([v, t]) => `<option value="${v}" ${Number(v) === c.value ? 'selected' : ''}>${t}</option>`).join('')}
+        </select>
+      </div>`;
+    wrap.querySelector('select').addEventListener('change', (e) => push(c.name, Number(e.target.value)));
+    return wrap;
+  }
+
+  wrap.innerHTML = `
+    <div class="row">
+      <label for="c_${c.name}">${c.label}</label>
+      <button class="rst" title="Reset to default (${c.default})">↺</button>
+      <span class="val" id="v_${c.name}">${c.value}</span>
+    </div>
+    <input type="range" id="c_${c.name}" min="${c.min}" max="${c.max}" step="${c.step || 1}" value="${c.value}">`;
+
+  const range = wrap.querySelector('input');
+  const out = wrap.querySelector('.val');
+  range.addEventListener('input', () => {
+    out.textContent = range.value;
+    pushThrottled(c.name, Number(range.value));
+  });
+  wrap.querySelector('.rst').addEventListener('click', () => {
+    range.value = c.default;
+    out.textContent = c.default;
+    push(c.name, c.default);
+  });
+  return wrap;
+}
+
+function applyGating() {
+  for (const [autoName, g] of Object.entries(GATES)) {
+    const auto = byName.get(autoName);
+    if (!auto) continue;
+    const isAuto = g.manualValue !== undefined ? auto.value !== g.manualValue : auto.value === g.on;
+    for (const target of g.gates) {
+      const node = document.querySelector(`.ctrl[data-name="${target}"]`);
+      if (!node) continue;
+      node.classList.toggle('gated', isAuto);
+      node.querySelectorAll('input,select,button').forEach((i) => { i.disabled = isAuto; });
+    }
+  }
+}
+
+/* ---- writes ------------------------------------------------------------ */
+
+const pending = new Map();
+let timer = null;
+
+function pushThrottled(name, value) {
+  pending.set(name, value);
+  if (timer) return;
+  timer = setTimeout(async () => {
+    timer = null;
+    const batch = [...pending.entries()];
+    pending.clear();
+    for (const [n, v] of batch) await push(n, v, true);
+  }, 45);
+}
+
+async function push(name, value, quiet) {
+  try {
+    const r = await api('/api/set', { name, value });
+    const c = byName.get(name);
+    if (c) c.value = r.value;
+    const out = $('v_' + name);
+    if (out) out.textContent = r.value;
+    applyGating();
+    if (!quiet) status(`${c ? c.label : name} → ${r.value}`, 'ok');
+  } catch (e) {
+    status(`could not set ${name}: ${e.message}`, 'err');
+  }
+}
+
+/* ---- video + sampling -------------------------------------------------- */
+
+const sampler = document.createElement('canvas');
+sampler.width = sampler.height = 48;
+const sctx = sampler.getContext('2d', { willReadFrequently: true });
+
+/* Sample region as fractions of the frame, so it survives resolution changes. */
+const PATCH_KEY = 'camtint.patch';
+const patch = Object.assign({ cx: 0.5, cy: 0.5, size: 0.14 }, (() => {
+  try { return JSON.parse(localStorage.getItem(PATCH_KEY)) || {}; } catch { return {}; }
+})());
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function layoutPatch() {
+  const p = $('patch');
+  p.style.left = patch.cx * 100 + '%';
+  p.style.top = patch.cy * 100 + '%';
+  p.style.width = patch.size * 100 + '%';
+  try { localStorage.setItem(PATCH_KEY, JSON.stringify(patch)); } catch { /* private mode */ }
+}
+
+function initPatchDrag() {
+  const p = $('patch');
+  const box = () => p.parentElement.getBoundingClientRect();
+  let mode = null, start = null;
+
+  const begin = (e, m) => {
+    if (p.classList.contains('busy')) return;
+    mode = m;
+    const r = box();
+    start = { x: e.clientX, y: e.clientY, cx: patch.cx, cy: patch.cy, size: patch.size, w: r.width, h: r.height };
+    try { p.setPointerCapture(e.pointerId); } catch { /* capture is a nicety, not required */ }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  p.addEventListener('pointerdown', (e) => begin(e, 'move'));
+  $('patchhandle').addEventListener('pointerdown', (e) => begin(e, 'resize'));
+
+  p.addEventListener('pointermove', (e) => {
+    if (!mode) return;
+    const dx = (e.clientX - start.x) / start.w;
+    const dy = (e.clientY - start.y) / start.h;
+
+    if (mode === 'move') {
+      patch.cx = start.cx + dx;
+      patch.cy = start.cy + dy;
+    } else {
+      // the square is sized off the frame width, so drive it from horizontal drag
+      patch.size = clamp(start.size + dx * 2, 0.04, 0.6);
+    }
+    // keep the whole square inside the frame (its height is size * frame width)
+    const halfW = patch.size / 2;
+    const halfH = (patch.size * start.w) / start.h / 2;
+    patch.cx = clamp(patch.cx, halfW, 1 - halfW);
+    patch.cy = clamp(patch.cy, halfH, 1 - halfH);
+    layoutPatch();
+  });
+
+  const end = (e) => {
+    if (!mode) return;
+    mode = null;
+    try { p.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+  };
+  p.addEventListener('pointerup', end);
+  p.addEventListener('pointercancel', end);
+}
+
+const MIRROR_KEY = 'camtint.mirror';
+let mirrored = localStorage.getItem(MIRROR_KEY) !== '0';  // mirrored by default
+
+function applyMirror() {
+  el.vid.classList.toggle('mirror', mirrored);
+  $('ref').classList.toggle('mirror', mirrored);
+  try { localStorage.setItem(MIRROR_KEY, mirrored ? '1' : '0'); } catch { /* private mode */ }
+}
+
+function samplePatch() {
+  const v = el.vid;
+  if (!v.videoWidth) return null;
+  const side = Math.max(2, Math.round(patch.size * v.videoWidth));
+  /* The square is positioned in screen space. When the preview is flipped, the
+     pixels under it live at the mirrored x in the source frame. */
+  const srcCx = mirrored ? 1 - patch.cx : patch.cx;
+  const sx = clamp(Math.round(srcCx * v.videoWidth - side / 2), 0, v.videoWidth - side);
+  const sy = clamp(Math.round(patch.cy * v.videoHeight - side / 2), 0, Math.max(0, v.videoHeight - side));
+  sctx.drawImage(v, sx, sy, side, side, 0, 0, 48, 48);
+  const d = sctx.getImageData(0, 0, 48, 48).data;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  const n = d.length / 4;
+  return { r: r / n, g: g / n, b: b / n };
+}
+
+/* guards against a second animation loop when the preview is re-attached */
+let paintRunning = false;
+
+function paintSwatch() {
+  const s = samplePatch();
+  if (s) {
+    const R = Math.round(s.r), G = Math.round(s.g), B = Math.round(s.b);
+    $('swatch').style.background = `rgb(${R},${G},${B})`;
+    $('rgb').textContent = `sample patch  R ${R}  G ${G}  B ${B}`;
+    const d = s.r - s.b;
+    const dir = Math.abs(d) < 3 ? 'neutral' : d > 0 ? 'warm (red)' : 'cool (blue)';
+    $('castline').textContent = `colour cast  ${d >= 0 ? '+' : ''}${d.toFixed(1)}  ${dir}`;
+  }
+  requestAnimationFrame(paintSwatch);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function settleSample(delay = 320) {
+  await sleep(delay);
+  // average a few frames so sensor noise doesn't pick the winner
+  let r = 0, b = 0, n = 0;
+  for (let i = 0; i < 4; i++) {
+    const s = samplePatch();
+    if (s) { r += s.r; b += s.b; n++; }
+    await sleep(45);
+  }
+  return n ? { r: r / n, b: b / n } : null;
+}
+
+async function neutralize() {
+  const wb = byName.get('white_balance_temperature');
+  const auto = byName.get('white_balance_temperature_auto');
+  if (!wb) return status('this camera has no white-balance control', 'err');
+
+  const btn = $('neutralize');
+  btn.disabled = true;
+  $('patch').classList.add('busy');
+
+  try {
+    if (auto && auto.value === 1) {
+      await push('white_balance_temperature_auto', 0, true);
+      const cb = document.querySelector('#c_white_balance_temperature_auto');
+      if (cb) cb.checked = false;
+      await sleep(250);
+    }
+
+    const score = async (t) => {
+      await push('white_balance_temperature', t, true);
+      const s = await settleSample();
+      return s ? Math.abs(s.r - s.b) : Infinity;
+    };
+
+    // coarse sweep, then refine around the winner — the response is not
+    // guaranteed monotonic, so a plain binary search can land in a local dip
+    let best = null;
+    const steps = 7;
+    for (let i = 0; i < steps; i++) {
+      const t = Math.round(wb.min + ((wb.max - wb.min) * i) / (steps - 1));
+      status(`neutralising… sweeping ${t}K (${i + 1}/${steps})`);
+      const e = await score(t);
+      if (!best || e < best.err) best = { t, err: e };
+    }
+
+    let span = Math.round((wb.max - wb.min) / (steps - 1));
+    for (let round = 0; round < 3; round++) {
+      span = Math.round(span / 2);
+      if (span < 15) break;
+      for (const t of [best.t - span, best.t + span]) {
+        if (t < wb.min || t > wb.max) continue;
+        status(`neutralising… refining ${t}K`);
+        const e = await score(t);
+        if (e < best.err) best = { t, err: e };
+      }
+    }
+
+    await push('white_balance_temperature', best.t, true);
+    const rng = document.querySelector('#c_white_balance_temperature');
+    if (rng) rng.value = best.t;
+    const out = $('v_white_balance_temperature');
+    if (out) out.textContent = best.t;
+    applyGating();
+    status(`neutralised at ${best.t}K (residual cast ${best.err.toFixed(1)})`, 'ok');
+  } catch (e) {
+    status('neutralise failed: ' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+    $('patch').classList.remove('busy');
+  }
+}
+
+function stopVideo() {
+  const s = el.vid.srcObject;
+  if (s) s.getTracks().forEach((t) => t.stop());
+  el.vid.srcObject = null;
+}
+
+/*
+ * Unplugging kills the preview stream and leaves the sliders showing values for
+ * a camera that is no longer there. Watch for the device coming back and
+ * rebuild both, so the page never needs a manual refresh.
+ */
+let devTimer = null;
+
+function watchForDevice() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.addEventListener) return;
+  navigator.mediaDevices.addEventListener('devicechange', () => {
+    // USB re-enumeration fires several of these in a burst
+    clearTimeout(devTimer);
+    devTimer = setTimeout(reconnect, 800);
+  });
+}
+
+async function reconnect() {
+  try {
+    await load();
+    render();
+    stopVideo();
+    await startVideo();
+    status('camera reconnected', 'ok');
+    /* The watcher re-applies settings a beat after the device enumerates, so
+       take a second look once that has had time to land. */
+    setTimeout(async () => {
+      try {
+        await load();
+        render();
+      } catch { /* gone again */ }
+    }, 3000);
+  } catch {
+    status('camera disconnected — waiting for it to come back', 'err');
+  }
+}
+
+async function startVideo() {
+  try {
+    // first call unlocks device labels
+    let stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    const want = (state && state.camera && state.camera.name || '').toLowerCase();
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    const match = devs.find((d) => want && d.label.toLowerCase().includes(want.split(' ')[0]));
+
+    if (match) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: match.deviceId }, width: { ideal: 1280 } },
+      });
+    }
+    el.vid.srcObject = stream;
+    /* Match the box to the real frame shape so object-fit never crops — the
+       sample square's coordinates have to map 1:1 onto the source pixels. */
+    el.vid.addEventListener('loadedmetadata', () => {
+      if (el.vid.videoWidth) {
+        el.vid.style.aspectRatio = `${el.vid.videoWidth}/${el.vid.videoHeight}`;
+        layoutPatch();
+      }
+    }, { once: true });
+
+    // the track ends the moment the camera is pulled
+    stream.getVideoTracks().forEach((t) => {
+      t.addEventListener('ended', () => {
+        status('camera unplugged — settings will be restored when it returns', 'err');
+      }, { once: true });
+    });
+
+    if (!paintRunning) {
+      paintRunning = true;
+      requestAnimationFrame(paintSwatch);
+    }
+  } catch (e) {
+    status('preview unavailable (' + e.message + ') — sliders still work', 'err');
+  }
+}
+
+/* ---- presets ----------------------------------------------------------- */
+
+function fillPresets(names) {
+  const sel = $('presetsel');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">— select —</option>' +
+    names.map((n) => `<option value="${n}">${n}</option>`).join('');
+  if (names.includes(cur)) sel.value = cur;
+
+  // the reconnect picker offers the same presets, plus last-used and off
+  const auto = $('autoapply');
+  const cfg = (state && state.autoapply) || { mode: 'last' };
+  const want = cfg.mode === 'preset' ? 'preset:' + cfg.name : cfg.mode;
+  auto.innerHTML =
+    '<option value="last">Last used settings</option>' +
+    '<option value="off">Nothing</option>' +
+    names.map((n) => `<option value="preset:${n}">Preset — ${n}</option>`).join('');
+  auto.value = [...auto.options].some((o) => o.value === want) ? want : 'last';
+}
+
+/* ---- boot -------------------------------------------------------------- */
+
+async function load() {
+  state = await api('/api/state');
+  $('camname').textContent = state.camera.name + '  ·  ' + state.camera.id;
+  fillPresets(state.presets || []);
+  render();
+}
+
+window.addEventListener('DOMContentLoaded', async () => {
+  el.vid = $('vid');
+  layoutPatch();
+  initPatchDrag();
+
+  $('mirror').checked = mirrored;
+  applyMirror();
+  $('mirror').addEventListener('change', (e) => {
+    mirrored = e.target.checked;
+    applyMirror();
+    status(mirrored
+      ? 'preview mirrored — other apps still see the normal image'
+      : 'preview showing the camera’s true orientation');
+  });
+
+  $('autoapply').addEventListener('change', async (e) => {
+    const v = e.target.value;
+    const body = v.startsWith('preset:')
+      ? { mode: 'preset', name: v.slice(7) }
+      : { mode: v };
+    await api('/api/autoapply', body);
+    if (state) state.autoapply = body;
+    status(v === 'off'
+      ? 'auto-restore off — the camera will come back at its own defaults'
+      : `on reconnect: ${v === 'last' ? 'last used settings' : 'preset “' + v.slice(7) + '”'}`, 'ok');
+  });
+
+  try {
+    await load();
+    status('ready — changes apply to the camera immediately, in every app');
+  } catch (e) {
+    status('cannot reach camera: ' + e.message, 'err');
+  }
+  startVideo();
+  watchForDevice();
+
+  $('resetall').addEventListener('click', async () => {
+    state = Object.assign(state, await api('/api/reset', {}));
+    render();
+    status('all controls back to factory defaults', 'ok');
+  });
+
+  $('pin').addEventListener('click', () => {
+    const c = $('ref'), v = el.vid;
+    if (!v.videoWidth) return;
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0);
+    $('refbox').hidden = false; $('unpin').hidden = false; $('pin').textContent = 'Re-pin reference';
+  });
+  $('unpin').addEventListener('click', () => {
+    $('refbox').hidden = true; $('unpin').hidden = true; $('pin').textContent = 'Pin reference';
+  });
+
+  $('neutralize').addEventListener('click', neutralize);
+
+  $('applyp').addEventListener('click', async () => {
+    const name = $('presetsel').value;
+    if (!name) return;
+    const fresh = await api('/api/preset', { action: 'apply', name });
+    state.controls = fresh.controls;
+    render();
+    status(`applied preset “${name}”`, 'ok');
+  });
+
+  $('savep').addEventListener('click', async () => {
+    const name = prompt('Save current settings as:');
+    if (!name) return;
+    const r = await api('/api/preset', { action: 'save', name: name.trim() });
+    fillPresets(r.presets);
+    $('presetsel').value = name.trim();
+    status(`saved preset “${name.trim()}”`, 'ok');
+  });
+
+  $('delp').addEventListener('click', async () => {
+    const name = $('presetsel').value;
+    if (!name || !confirm(`Delete preset “${name}”?`)) return;
+    const r = await api('/api/preset', { action: 'delete', name });
+    fillPresets(r.presets);
+    status(`deleted “${name}”`, 'ok');
+  });
+});
+</script>
+</body>
+</html>

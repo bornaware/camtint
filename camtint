@@ -1,0 +1,74 @@
+#!/bin/sh
+# camtint — open the webcam colour widget (builds uvcctl on first run).
+#
+#   camtint                   start the widget and open it in the browser
+#   camtint stop              stop the background server
+#   camtint install-agent     restore settings automatically when the camera is replugged
+#   camtint uninstall-agent   remove that agent
+#   camtint apply <name>      re-apply a saved preset
+#   camtint restore           re-apply whatever "on reconnect" is set to
+#   camtint presets           list saved presets
+
+set -e
+DIR=$(cd "$(dirname "$0")" && pwd)
+PORT=${CAMTINT_PORT:-7654}
+
+# launchd runs jobs with a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin), which has
+# no Homebrew and therefore no node. Put it back before anything else runs.
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH
+
+case "$1" in
+  stop)
+    if [ -f "$DIR/camtint.pid" ] && kill "$(cat "$DIR/camtint.pid")" 2>/dev/null; then
+      rm -f "$DIR/camtint.pid"
+      echo "camtint stopped"
+    else
+      rm -f "$DIR/camtint.pid"
+      echo "camtint was not running"
+    fi
+    exit 0
+    ;;
+  apply|presets|restore|install-agent|uninstall-agent)
+    exec node "$DIR/server.js" "$@"
+    ;;
+  watch)
+    # Block forever, re-applying settings each time the camera appears on USB.
+    # This is what the launchd agent runs. It also fires once at startup for a
+    # camera that is already plugged in, which covers login.
+    shift
+    "$DIR/bin/uvcctl" watch "$@" | while read -r _; do
+      node "$DIR/server.js" restore || true
+    done
+    exit 0
+    ;;
+esac
+
+# Build the USB helper if it is missing or older than its source.
+if [ ! -x "$DIR/bin/uvcctl" ] || [ "$DIR/src/uvcctl.c" -nt "$DIR/bin/uvcctl" ]; then
+  echo "building uvcctl…"
+  mkdir -p "$DIR/bin"
+  cc -O2 -Wall -Wno-deprecated-declarations -o "$DIR/bin/uvcctl" "$DIR/src/uvcctl.c" \
+     -framework IOKit -framework CoreFoundation
+fi
+
+if ! "$DIR/bin/uvcctl" list >/dev/null 2>&1; then
+  echo "camtint: no UVC camera found — is the CenterCam plugged in?" >&2
+  exit 1
+fi
+
+if curl -fs -o /dev/null "http://127.0.0.1:$PORT/api/state" 2>/dev/null; then
+  echo "camtint already running on port $PORT"
+else
+  node "$DIR/server.js" >"$DIR/camtint.log" 2>&1 &
+  # wait for it to come up rather than guessing at a sleep
+  i=0
+  while [ $i -lt 40 ]; do
+    curl -fs -o /dev/null "http://127.0.0.1:$PORT/api/state" 2>/dev/null && break
+    i=$((i + 1))
+    sleep 0.1
+  done
+fi
+
+echo "camtint → http://127.0.0.1:$PORT"
+open "http://127.0.0.1:$PORT"
