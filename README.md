@@ -12,6 +12,13 @@ seconds. Changes are made *in the camera*, so every app sees them at once — Zo
 Meet, QuickTime, OBS — with no virtual camera in the chain and nothing running in the
 background eating CPU.
 
+![The camtint interface: a live camera preview on the left with a draggable sample square parked on a wall, and grouped colour, image and exposure sliders on the right.](docs/screenshot.png)
+
+> The sample square sits on the wall behind, reading **+0.0 neutral** after a
+> white-card pass. The preview is blurred purely to keep a real face out of a public
+> README — camtint does not blur anything itself; that is just the `?blur=` screenshot
+> parameter doing its job.
+
 Written for a [CenterCam](https://center-cam.com/) (the little middle-of-the-screen
 webcam, which ships with a noticeably warm cast and no software of its own), but it
 works with any UVC camera — which is essentially every USB webcam made.
@@ -186,8 +193,9 @@ Turn that off, or re-apply your preset after joining.
 `./camtint install-agent` — the agent stores an absolute path.
 
 **Taking a screenshot?** Add `?blur=14` to the URL to soften the preview — handy if you
-would rather not publish your face or your room. It is a display filter only; the
-colour sampler still reads the raw frame, so neutralise is unaffected.
+would rather not publish your face or your room, as in the screenshot at the top of
+this page. It is a display filter only; the colour sampler still reads the raw frame,
+so neutralise is unaffected.
 
 ## Layout
 
