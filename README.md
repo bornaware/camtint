@@ -73,6 +73,24 @@ is invisible; or a named preset if you prefer.
 Preview only — other apps still receive the normal image, exactly like the self-view
 in any conferencing app.
 
+**Camera off (blackout)** — drives exposure, gain and brightness to their minimums so
+every app sees black, and puts your settings back when you switch it off.
+
+Read this before relying on it: **blackout is convenience, not privacy.** The sensor is
+still powered, still capturing, and still streaming frames — they are just black. An
+app that drives exposure itself (Zoom's "Adjust for low light") can undo it, and it is
+no defence against anything malicious. Unplugging is the only real off.
+
+The UVC spec does define a real firmware shutter (`CT_PRIVACY_CONTROL`), and camtint
+will expose it as a proper on/off switch if your camera implements it. Most cheap
+webcams do not — the CenterCam advertises camera-terminal controls `0x00000a`, which
+is auto-exposure and exposure time and nothing else. Check yours with `bin/uvcctl list`
+and look at `ct_controls`; bit 18 is privacy.
+
+Blackout deliberately does not persist: the rolling snapshot is suppressed while it is
+on, and a replug clears it. Auto-restore will never hand you back a camera that is
+mysteriously black.
+
 **A CLI**, if you would rather script it than click:
 
 ```sh
@@ -83,6 +101,10 @@ bin/uvcctl set white_balance_temperature 5200
 bin/uvcctl reset                             # factory defaults
 bin/uvcctl watch                             # print a line whenever a camera appears
 ```
+
+`list` reports each camera's raw `pu_controls` / `ct_controls` bitmaps, which is the
+quickest way to see what your hardware actually implements. `--force` probes a control
+even when the descriptor does not advertise it, for cameras that under-report.
 
 Add `-d vid:pid` to target a specific camera when several are attached. Values are
 clamped to the camera's own reported range, so a bad number cannot wedge it — and
@@ -162,6 +184,10 @@ Turn that off, or re-apply your preset after joining.
 
 **The agent is not restoring.** Check `restore.log`. If you moved the folder, re-run
 `./camtint install-agent` — the agent stores an absolute path.
+
+**Taking a screenshot?** Add `?blur=14` to the URL to soften the preview — handy if you
+would rather not publish your face or your room. It is a display filter only; the
+colour sampler still reads the raw frame, so neutralise is unaffected.
 
 ## Layout
 

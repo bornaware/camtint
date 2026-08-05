@@ -90,6 +90,9 @@ static const ctrl_t CONTROLS[] = {
     {"focus_absolute", "Focus", UNIT_CT, 0x06, 2, 0, 5, "range", "lens"},
     {"focus_auto", "Auto focus", UNIT_CT, 0x08, 1, 0, 17, "bool", "lens"},
     {"zoom_absolute", "Zoom", UNIT_CT, 0x0B, 2, 0, 9, "range", "lens"},
+    /* Firmware privacy shutter, if the camera implements it: a real stop-capturing
+     * switch rather than a black frame. Rare on cheap webcams. */
+    {"privacy", "Privacy (camera off)", UNIT_CT, 0x11, 1, 0, 18, "bool", "privacy"},
 };
 static const int NCONTROLS = (int)(sizeof(CONTROLS) / sizeof(CONTROLS[0]));
 
@@ -108,6 +111,9 @@ typedef struct {
     int opened;
 } cam_t;
 
+/* --force probes a control even when the descriptor does not advertise it. */
+static int g_force = 0;
+
 static int bm_has(const uint8_t *bm, int bmlen, int bit)
 {
     int byte = bit / 8;
@@ -117,6 +123,7 @@ static int bm_has(const uint8_t *bm, int bmlen, int bit)
 
 static int ctrl_supported(const cam_t *c, const ctrl_t *k)
 {
+    if (g_force) return 1;
     if (k->unit == UNIT_PU)
         return c->pu_id && bm_has(c->pu_bm, c->pu_bm_len, k->bit);
     return c->ct_id && bm_has(c->ct_bm, c->ct_bm_len, k->bit);
@@ -334,6 +341,17 @@ static void json_escape(const char *s, char *out, size_t outsz)
 
 /* ---- commands ---------------------------------------------------------- */
 
+static const char *bm_hex(const uint8_t *bm, int len)
+{
+    static char bufs[2][24];
+    static int which = 0;
+    char *out = bufs[which++ & 1];
+    out[0] = '\0';
+    for (int i = len - 1, o = 0; i >= 0 && o < 20; i--, o += 2)
+        snprintf(out + o, 4, "%02x", bm[i]);
+    return out;
+}
+
 static int cmd_list(void)
 {
     cam_t cams[16];
@@ -343,9 +361,12 @@ static int cmd_list(void)
         char esc[256];
         json_escape(cams[i].name, esc, sizeof(esc));
         printf("%s\n  {\"name\":\"%s\",\"vid\":%u,\"pid\":%u,\"id\":\"%04x:%04x\","
-               "\"vc_interface\":%u,\"processing_unit\":%u,\"camera_terminal\":%u}",
+               "\"vc_interface\":%u,\"processing_unit\":%u,\"camera_terminal\":%u,"
+               "\"pu_controls\":\"%s\",\"ct_controls\":\"%s\"}",
                i ? "," : "", esc, cams[i].vid, cams[i].pid, cams[i].vid, cams[i].pid,
-               cams[i].vc_interface, cams[i].pu_id, cams[i].ct_id);
+               cams[i].vc_interface, cams[i].pu_id, cams[i].ct_id,
+               bm_hex(cams[i].pu_bm, cams[i].pu_bm_len),
+               bm_hex(cams[i].ct_bm, cams[i].ct_bm_len));
         (*cams[i].dev)->Release(cams[i].dev);
     }
     printf("%s]\n", n ? "\n" : "");
@@ -607,6 +628,8 @@ int main(int argc, char **argv)
 
     uint16_t want_vid = 0, want_pid = 0;
     int argn = argc;
+    for (int i = 1; i < argc; i++)
+        if (strcmp(argv[i], "--force") == 0) g_force = 1;
     for (int i = 1; i < argc - 1; i++) {
         if (strcmp(argv[i], "-d") == 0) {
             unsigned a = 0, b = 0;

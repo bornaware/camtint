@@ -13,3 +13,4 @@ restore.log
 *.plist
 
 .DS_Store
+blackout.json

@@ -39,6 +39,18 @@
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
     font-size: 13px; cursor: pointer; user-select: none; }
   .chk:hover { border-color: #3d4351; }
+  #blackbanner {
+    margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px;
+    background: rgba(240,168,72,.12); border: 1px solid rgba(240,168,72,.45);
+    color: #f6c98a; line-height: 1.5;
+  }
+  #blackbanner strong { color: var(--warn); }
+  .vidwrap.blacked video { filter: brightness(0) !important; }
+  .vidwrap.blacked::after {
+    content: "CAMERA OFF"; position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center; letter-spacing: 3px;
+    font-size: 13px; font-weight: 600; color: var(--warn); pointer-events: none;
+  }
   .patch {
     position: absolute; width: 14%; aspect-ratio: 1;
     transform: translate(-50%,-50%); border: 2px solid rgba(255,255,255,.85);
@@ -132,6 +144,13 @@
       <label class="chk" title="Preview only — other apps still see the normal image">
         <input type="checkbox" id="mirror" checked> Mirror preview
       </label>
+      <label class="chk dark" title="Drives exposure and gain to minimum so every app sees black. Not a privacy guarantee — the sensor is still running.">
+        <input type="checkbox" id="blackout"> Camera off (blackout)
+      </label>
+    </div>
+    <div id="blackbanner" hidden>
+      <strong>Blackout is on</strong> — every app is seeing a black image. The sensor is
+      still capturing, so this is convenience, not privacy. Unplug for a real off.
     </div>
 
     <div class="swatchrow">
@@ -438,6 +457,7 @@ function samplePatch() {
 
 /* guards against a second animation loop when the preview is re-attached */
 let paintRunning = false;
+let showBlackoutRef = null;
 
 function paintSwatch() {
   const s = samplePatch();
@@ -636,12 +656,54 @@ async function load() {
   $('camname').textContent = state.camera.name + '  ·  ' + state.camera.id;
   fillPresets(state.presets || []);
   render();
+  if (typeof showBlackoutRef === 'function') showBlackoutRef(!!state.blackout);
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
   el.vid = $('vid');
   layoutPatch();
   initPatchDrag();
+
+  /* ?blur=14 softens the preview for screenshots. Purely a display filter —
+     the colour sampler reads the raw frame, so neutralise is unaffected. */
+  const blur = Number(new URLSearchParams(location.search).get('blur') || 0);
+  if (blur > 0) {
+    const f = `blur(${Math.min(blur, 60)}px)`;
+    el.vid.style.filter = f;
+    $('ref').style.filter = f;
+  }
+
+  showBlackoutRef = (on) => {
+    $('blackout').checked = on;
+    $('blackbanner').hidden = !on;
+    document.querySelector('.vidwrap').classList.toggle('blacked', on);
+    // the sliders it drives are meaningless while blacked out
+    ['exposure_time_absolute', 'gain', 'brightness'].forEach((n) => {
+      const node = document.querySelector(`.ctrl[data-name="${n}"]`);
+      if (node) node.classList.toggle('gated', on);
+    });
+  };
+
+  showBlackoutRef(!!(state && state.blackout));
+
+  $('blackout').addEventListener('change', async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    try {
+      const r = await api('/api/blackout', { on });
+      state.controls = r.controls;
+      render();
+      showBlackoutRef(r.active);
+      status(r.active
+        ? 'blackout on — apps see black, but the sensor is still running'
+        : 'blackout off — your settings are back', r.active ? 'err' : 'ok');
+    } catch (err) {
+      e.target.checked = !on;
+      status('blackout failed: ' + err.message, 'err');
+    } finally {
+      e.target.disabled = false;
+    }
+  });
 
   $('mirror').checked = mirrored;
   applyMirror();

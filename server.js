@@ -18,6 +18,7 @@ const UVCCTL = path.join(ROOT, 'bin', 'uvcctl');
 const PRESETS = path.join(ROOT, 'presets.json');
 const LAST = path.join(ROOT, 'last.json');
 const AUTO = path.join(ROOT, 'autoapply.json');
+const BLACKOUT = path.join(ROOT, 'blackout.json');
 const PORT = Number(process.env.CAMTINT_PORT || 7654);
 const DEVICE = process.env.CAMTINT_DEVICE || '';
 
@@ -65,6 +66,8 @@ const loadLast = () => readJsonFile(LAST, null);
  */
 let snapTimer = null;
 function scheduleSnapshot() {
+  /* never let a blacked-out camera become the state auto-restore brings back */
+  if (fs.existsSync(BLACKOUT)) return;
   if (snapTimer) clearTimeout(snapTimer);
   snapTimer = setTimeout(async () => {
     snapTimer = null;
@@ -116,6 +119,54 @@ async function applyValues(values) {
   for (const n of gates) await attempt(n, values[n]);
 
   return applied;
+}
+
+/* ---- blackout ----------------------------------------------------------- */
+
+/*
+ * The camera has no hardware off switch unless it implements the UVC privacy
+ * control (most cheap webcams do not). Blackout is the next best thing: drive
+ * exposure, gain and brightness to their minimums so every app sees black.
+ *
+ * It is NOT a privacy guarantee — the sensor is still capturing and streaming.
+ * Unplugging is the only real off.
+ *
+ * The pre-blackout look is stashed so it can be put back exactly, and the
+ * rolling snapshot is suppressed while active so auto-restore never brings the
+ * camera back dark after a replug.
+ */
+const loadBlackout = () => readJsonFile(BLACKOUT, null);
+
+async function setBlackout(on) {
+  const spec = await caps();
+  const by = new Map(spec.controls.map((c) => [c.name, c]));
+  const stash = loadBlackout();
+
+  if (on) {
+    if (stash) return { active: true };  // already dark, keep the original stash
+
+    const saved = {};
+    for (const c of spec.controls) if (c.writable) saved[c.name] = c.value;
+    fs.writeFileSync(BLACKOUT, JSON.stringify({ saved }, null, 2) + '\n');
+
+    // exposure is gated behind manual mode, so switch that first
+    if (by.has('exposure_auto')) {
+      try { await setCtrl('exposure_auto', 1); } catch { /* fixed-mode camera */ }
+    }
+    for (const name of ['exposure_time_absolute', 'gain', 'brightness']) {
+      const c = by.get(name);
+      if (c) {
+        try { await setCtrl(name, c.min); } catch { /* not writable */ }
+      }
+    }
+    return { active: true };
+  }
+
+  if (!stash) return { active: false };
+  fs.unlinkSync(BLACKOUT);
+  await applyValues(stash.saved);
+  scheduleSnapshot();
+  return { active: false };
 }
 
 /* ---- http -------------------------------------------------------------- */
@@ -170,6 +221,7 @@ const server = http.createServer(async (req, res) => {
         cameras: cams,
         presets: Object.keys(loadPresets()).sort(),
         autoapply: loadAuto(),
+        blackout: !!loadBlackout(),
       });
     }
 
@@ -184,6 +236,12 @@ const server = http.createServer(async (req, res) => {
       await uvc(['reset', ...devArgs()]);
       scheduleSnapshot();
       return send(res, 200, await caps());
+    }
+
+    if (p === '/api/blackout' && req.method === 'POST') {
+      const { on } = await readJson(req);
+      const r = await setBlackout(!!on);
+      return send(res, 200, { ...r, controls: (await caps()).controls });
     }
 
     if (p === '/api/autoapply' && req.method === 'POST') {
@@ -347,6 +405,13 @@ async function restore() {
     }
   }
   if (!ready) throw new Error('camera did not come up within 20s');
+
+  /* A replug clears blackout in the hardware, so clear our flag too — otherwise
+     the switch would read "off" while the camera is plainly live. Fail visible. */
+  try {
+    fs.unlinkSync(BLACKOUT);
+    console.log('camtint: blackout cleared by the reconnect');
+  } catch { /* was not blacked out */ }
 
   await applyValues(values);
   console.log(`camtint: restored ${label} at ${new Date().toISOString()}`);
