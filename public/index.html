@@ -374,12 +374,23 @@ const patch = Object.assign({ cx: 0.5, cy: 0.5, size: 0.14 }, (() => {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-function layoutPatch() {
+let patchSaveTimer = null;
+
+function layoutPatch(persist) {
   const p = $('patch');
   p.style.left = patch.cx * 100 + '%';
   p.style.top = patch.cy * 100 + '%';
   p.style.width = patch.size * 100 + '%';
+  // local copy paints instantly on next load; the server copy is the real one
   try { localStorage.setItem(PATCH_KEY, JSON.stringify(patch)); } catch { /* private mode */ }
+
+  if (persist) {
+    clearTimeout(patchSaveTimer);
+    patchSaveTimer = setTimeout(() => {
+      api('/api/patch', { cx: patch.cx, cy: patch.cy, size: patch.size })
+        .catch(() => { /* offline is fine, localStorage still has it */ });
+    }, 400);
+  }
 }
 
 function initPatchDrag() {
@@ -417,7 +428,7 @@ function initPatchDrag() {
     const halfH = (patch.size * start.w) / start.h / 2;
     patch.cx = clamp(patch.cx, halfW, 1 - halfW);
     patch.cy = clamp(patch.cy, halfH, 1 - halfH);
-    layoutPatch();
+    layoutPatch(true);
   });
 
   const end = (e) => {
@@ -655,6 +666,10 @@ async function load() {
   state = await api('/api/state');
   $('camname').textContent = state.camera.name + '  ·  ' + state.camera.id;
   fillPresets(state.presets || []);
+  if (state.patch) {
+    Object.assign(patch, state.patch);
+    layoutPatch();
+  }
   render();
   if (typeof showBlackoutRef === 'function') showBlackoutRef(!!state.blackout);
 }

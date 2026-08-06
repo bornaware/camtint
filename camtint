@@ -3,6 +3,7 @@
 #
 #   camtint                   start the widget and open it in the browser
 #   camtint stop              stop the background server
+#   camtint serve [--open]    run the server in the foreground (used by launchd)
 #   camtint install-agent     restore settings automatically when the camera is replugged
 #   camtint uninstall-agent   remove that agent
 #   camtint apply <name>      re-apply a saved preset
@@ -28,6 +29,15 @@ case "$1" in
       echo "camtint was not running"
     fi
     exit 0
+    ;;
+  serve)
+    # Foreground server for launchd: no forking, no browser. --open pops the
+    # window once, for people who want the UI visible at login.
+    shift
+    for a in "$@"; do
+      [ "$a" = "--open" ] && (sleep 2; open "http://127.0.0.1:$PORT") &
+    done
+    exec node "$DIR/server.js"
     ;;
   apply|presets|restore|install-agent|uninstall-agent)
     exec node "$DIR/server.js" "$@"

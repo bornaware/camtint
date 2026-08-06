@@ -63,8 +63,8 @@ neutral-grey — a wall works, so you are not holding paper up — and press the
 It sweeps the white-balance range, measures the red-vs-blue cast inside that square at
 each step, then refines around the best result. It usually beats auto-WB because it
 optimises for the patch you chose instead of the whole frame, and it does not drift
-when you move. The square's position is remembered, so you can re-run it whenever the
-light changes.
+when you move. The square's position and size are stored server-side in `patch.json`,
+so they survive a restart, a different browser, or a cleared browser profile.
 
 **Presets**, and **automatic restore when you replug.** The settings live in the
 camera's volatile memory, so unplugging wipes them. An optional launchd agent notices
@@ -72,9 +72,18 @@ the camera coming back and re-applies — by default whatever you last had, so a
 is invisible; or a named preset if you prefer.
 
 ```sh
-./camtint install-agent      # generates the agent for this checkout and camera
+./camtint install-agent            # restore settings on replug and at login
+./camtint install-agent --ui       # also keep the widget server running from login
+./camtint install-agent --open     # ...and pop the window open at login too
 ./camtint uninstall-agent
 ```
+
+The colour restore and the widget are separate on purpose: you do not need the UI
+running for the camera to look right. `--ui` just means `http://127.0.0.1:7654` is
+always live, so the widget opens instantly whenever you want it. The flags are
+declarative — re-running `install-agent` without `--ui` removes the UI agent again.
+`camtint stop` still stops the server (its agent does not use `KeepAlive`), whereas the
+watcher is always kept alive.
 
 **Mirror preview**, on by default, so you read like a mirror rather than reversed.
 Preview only — other apps still receive the normal image, exactly like the self-view
